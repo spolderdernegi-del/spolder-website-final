@@ -1347,7 +1347,8 @@ app.get(
     if (!ok) return res.redirect(302, `/uploads/${name}`);
     res.setHeader("Cache-Control", "private, max-age=2592000, immutable");
     res.type("image/jpeg");
-    return res.sendFile(thumbPathFor(name));
+    // ".thumbs" gizli klasör olduğu için dotfiles izni şart (yoksa Express 404 NotFoundError verir).
+    return res.sendFile(thumbPathFor(name), { dotfiles: "allow" });
   }),
 );
 
