@@ -1225,17 +1225,63 @@ app.get(
 // Medya kütüphanesi: uploads/ klasöründeki TÜM görselleri (hangi içeriğe
 // bağlı olursa olsun, hiç kullanılmayanlar dahil) listeler. Sadece admin.
 const MEDIA_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
+// Her yüklenmiş dosyanın hangi içeriklerde kullanıldığını (kapak, slider, yazı içi görsel,
+// yönetim kurulu, ayar sayfaları) tek taramada çıkarır: dosya adı -> [{ type, title, where }].
+const collectMediaUsage = async () => {
+  const usage = new Map();
+  const add = (name, type, title, where) => {
+    const list = usage.get(name) || [];
+    if (!list.some((u) => u.type === type && u.title === title && u.where === where)) list.push({ type, title, where });
+    usage.set(name, list);
+  };
+  const scan = (value, type, title, where) => {
+    if (typeof value !== "string" || !value.includes("/uploads/")) return;
+    for (const m of value.matchAll(/\/uploads\/([\w.-]+)/g)) add(m[1], type, title, where);
+  };
+  const existing = await queryDatabase(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'`);
+  const cols = new Set(existing.rows.map((r) => `${r.table_name}.${r.column_name}`));
+  const sources = [
+    { table: "news", type: "news", title: "baslik", cover: ["gorsel"], slider: ["slider_gorsel"], html: ["icerik"] },
+    { table: "events", type: "event", title: "baslik", cover: ["gorsel"], slider: ["slider_gorsel"], html: ["icerik"] },
+    { table: "blog", type: "blog", title: "title", cover: ["image", "author_image"], slider: ["sliderImage"], html: ["content"] },
+    { table: "projects", type: "project", title: "title", cover: ["image"], slider: ["sliderImage"], html: ["content"] },
+    { table: "board", type: "board", title: "name", cover: ["image"], slider: [], html: [] },
+  ];
+  for (const src of sources) {
+    const wanted = [
+      ...src.cover.map((c) => [c, "Kapak"]),
+      ...src.slider.map((c) => [c, "Slider"]),
+      ...src.html.map((c) => [c, "İçerik"]),
+    ].filter(([c]) => cols.has(`${src.table}.${c}`));
+    if (!wanted.length || !cols.has(`${src.table}.${src.title}`)) continue;
+    const select = [src.title, ...wanted.map(([c]) => c)].map((c) => `"${c}"`).join(", ");
+    const rows = await queryDatabase(`SELECT ${select} FROM "${src.table}"`);
+    for (const row of rows.rows) {
+      for (const [c, where] of wanted) scan(row[c], src.type, String(row[src.title] || ""), src.type === "blog" && c === "author_image" ? "Yazar fotoğrafı" : where);
+    }
+  }
+  const settingsRows = await queryDatabase(`SELECT "key", value FROM settings WHERE value LIKE '%/uploads/%'`);
+  for (const row of settingsRows.rows) {
+    const label = { faaliyet_pages: "Faaliyetlerimiz sayfası", faaliyet_posts: "Faaliyetlerimiz yazıları", welcome_modal: "Açılış penceresi" }[row.key] || `Ayar: ${row.key}`;
+    scan(row.value, "setting", label, "");
+  }
+  return usage;
+};
 app.get(
   "/api/media",
   requireAdmin,
   asyncHandler(async (_req, res) => {
     const names = await fs.promises.readdir(UPLOADS_DIR);
+    const usage = await collectMediaUsage().catch((error) => {
+      console.warn("[media] kullanım yerleri taranamadı:", error.message);
+      return new Map();
+    });
     const items = [];
     for (const name of names) {
       if (!MEDIA_IMAGE_EXTENSIONS.has(path.extname(name).toLowerCase())) continue;
       const stat = await fs.promises.stat(path.join(UPLOADS_DIR, name));
       if (!stat.isFile()) continue;
-      items.push({ url: `/uploads/${name}`, name, size: stat.size, modified: stat.mtimeMs });
+      items.push({ url: `/uploads/${name}`, name, size: stat.size, modified: stat.mtimeMs, usedIn: usage.get(name) || [] });
     }
     items.sort((a, b) => b.modified - a.modified);
     return res.json({ data: items, error: null });
@@ -1395,6 +1441,7 @@ app.delete(
 
     try {
       await fs.promises.unlink(path.join(UPLOADS_DIR, name));
+      await fs.promises.unlink(thumbPathFor(name)).catch(() => {});
     } catch (err) {
       if (err.code !== "ENOENT") throw err;
     }

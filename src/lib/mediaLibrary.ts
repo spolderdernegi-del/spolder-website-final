@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 
-export type MediaType = "event" | "news" | "blog" | "project" | "upload";
+export type MediaType = "event" | "news" | "blog" | "project" | "board" | "setting" | "upload";
 
 export interface MediaItem {
   id: string;
@@ -9,6 +9,14 @@ export interface MediaItem {
   title: string;
   date: string;
   size?: number;
+  // Bu görselin kullanıldığı yerler (sunucu tüm içerikleri tarayıp bulur).
+  usedIn?: UsageRef[];
+}
+
+export interface UsageRef {
+  type: MediaType;
+  title: string;
+  where: string;
 }
 
 interface UploadedFile {
@@ -16,6 +24,7 @@ interface UploadedFile {
   name: string;
   size: number;
   modified: number;
+  usedIn?: UsageRef[];
 }
 
 // "https://spolder.org/uploads/x.jpg" ile "/uploads/x.jpg" aynı dosyadır.
@@ -80,18 +89,22 @@ export async function loadMediaItems(): Promise<{ items: MediaItem[]; uploadsErr
     const upload = uploadByUrl.get(normalizeUrl(cover.url));
     if (upload) {
       usedUploadUrls.add(normalizeUrl(upload.url));
-      return { ...cover, size: upload.size };
+      const usedIn = upload.usedIn && upload.usedIn.length ? upload.usedIn : [{ type: cover.type, title: cover.title, where: "Kapak" }];
+      return { ...cover, size: upload.size, usedIn };
     }
-    return cover;
+    return { ...cover, usedIn: [{ type: cover.type, title: cover.title, where: "Kapak" }] };
   });
 
   uploads.forEach((u) => {
     if (usedUploadUrls.has(normalizeUrl(u.url))) return;
+    const first = u.usedIn && u.usedIn[0];
     items.push({
       id: `upload-${u.name}`,
       url: u.url,
-      type: "upload",
-      title: u.name,
+      // Başka bir yerde (yazı içi, yönetim kurulu, ayar sayfası...) kullanılıyorsa onun türü/başlığı gösterilir.
+      type: first ? first.type : "upload",
+      title: first ? first.title || u.name : u.name,
+      usedIn: u.usedIn || [],
       date: new Date(u.modified).toISOString(),
       size: u.size,
     });

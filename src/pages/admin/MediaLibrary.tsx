@@ -27,6 +27,7 @@ const AdminMediaLibrary = () => {
   const [deleteNames, setDeleteNames] = useState<string[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(60);
 
   useEffect(() => {
     checkAuth();
@@ -60,7 +61,9 @@ const AdminMediaLibrary = () => {
       case 'news': return 'Haber';
       case 'blog': return 'Blog';
       case 'project': return 'Proje';
-      case 'upload': return 'Yüklenen';
+      case 'board': return 'Yönetim Kurulu';
+      case 'setting': return 'Sayfa/Ayar';
+      case 'upload': return 'Kullanılmıyor';
       default: return type;
     }
   };
@@ -71,6 +74,8 @@ const AdminMediaLibrary = () => {
       case 'news': return 'bg-green-100 text-green-700';
       case 'blog': return 'bg-purple-100 text-purple-700';
       case 'project': return 'bg-orange-100 text-orange-700';
+      case 'board': return 'bg-teal-100 text-teal-700';
+      case 'setting': return 'bg-amber-100 text-amber-700';
       case 'upload': return 'bg-slate-100 text-slate-700';
       default: return 'bg-gray-100 text-gray-700';
     }
@@ -102,7 +107,22 @@ const AdminMediaLibrary = () => {
   };
 
   const usageCountByName = (name: string) =>
-    media.filter((m) => m.type !== "upload" && uploadName(m.url) === name).length;
+    media.filter((m) => uploadName(m.url) === name).reduce((sum, m) => sum + (m.usedIn?.length || 0), 0);
+
+  // Listede kasmayı önlemek için küçük (320px) önizleme; dış bağlantılar olduğu gibi kalır.
+  const thumbUrl = (url: string) => {
+    const name = uploadName(url);
+    return name ? `/api/media-thumb/${name}` : url;
+  };
+
+  const usageLabel = (item: MediaItem) => {
+    const refs = item.usedIn || [];
+    if (refs.length === 0) return "Hiçbir yerde kullanılmıyor";
+    const first = refs[0];
+    const where = first.where ? ` (${first.where})` : "";
+    const text = `${getTypeLabel(first.type)}: ${first.title || "—"}${where}`;
+    return refs.length > 1 ? `${text} +${refs.length - 1} yer daha` : text;
+  };
 
   const toggleSelected = (name: string) => {
     setSelected((prev) => {
@@ -145,7 +165,10 @@ const AdminMediaLibrary = () => {
 
   const filteredMedia = media.filter(item => {
     const matchesSearch = item.title.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesType = filterType === 'all' || item.type === filterType;
+    const matchesType =
+      filterType === 'all' ||
+      item.type === filterType ||
+      (filterType === 'upload' ? (item.usedIn?.length || 0) === 0 : !!item.usedIn?.some((u) => u.type === filterType));
     return matchesSearch && matchesType;
   });
 
@@ -197,7 +220,10 @@ const AdminMediaLibrary = () => {
                   type="text"
                   placeholder="Görsel ara..."
                   value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    setVisibleCount(60);
+                  }}
                   className="pl-10"
                 />
               </div>
@@ -206,7 +232,7 @@ const AdminMediaLibrary = () => {
               <Button
                 variant={filterType === 'all' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setFilterType('all')}
+                onClick={() => { setVisibleCount(60); setFilterType('all'); }}
               >
                 <Filter className="w-4 h-4 mr-2" />
                 Tümü ({media.length})
@@ -214,37 +240,37 @@ const AdminMediaLibrary = () => {
               <Button
                 variant={filterType === 'event' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setFilterType('event')}
+                onClick={() => { setVisibleCount(60); setFilterType('event'); }}
               >
                 Etkinlikler
               </Button>
               <Button
                 variant={filterType === 'news' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setFilterType('news')}
+                onClick={() => { setVisibleCount(60); setFilterType('news'); }}
               >
                 Haberler
               </Button>
               <Button
                 variant={filterType === 'blog' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setFilterType('blog')}
+                onClick={() => { setVisibleCount(60); setFilterType('blog'); }}
               >
                 Blog
               </Button>
               <Button
                 variant={filterType === 'project' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setFilterType('project')}
+                onClick={() => { setVisibleCount(60); setFilterType('project'); }}
               >
                 Projeler
               </Button>
               <Button
                 variant={filterType === 'upload' ? 'default' : 'outline'}
                 size="sm"
-                onClick={() => setFilterType('upload')}
+                onClick={() => { setVisibleCount(60); setFilterType('upload'); }}
               >
-                Yüklenenler
+                Kullanılmayanlar
               </Button>
             </div>
           </div>
@@ -296,10 +322,10 @@ const AdminMediaLibrary = () => {
         {/* Media Grid */}
         {filteredMedia.length > 0 && (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {filteredMedia.map((item) => (
+            {filteredMedia.slice(0, visibleCount).map((item) => (
               <div
                 key={item.id}
-                className="bg-white rounded-lg shadow-sm overflow-hidden hover:shadow-md transition-shadow group"
+                className="bg-white rounded-lg shadow-sm overflow-hidden hover:shadow-md transition-shadow group [content-visibility:auto] [contain-intrinsic-size:auto_300px]"
               >
                 <div className="aspect-square relative overflow-hidden bg-gray-100">
                   {uploadName(item.url) && (
@@ -312,9 +338,11 @@ const AdminMediaLibrary = () => {
                     />
                   )}
                   <img
-                    src={item.url}
+                    src={thumbUrl(item.url)}
                     alt={item.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
                   />
                   <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 transition-all flex items-center justify-center gap-2">
                     <Button
@@ -352,6 +380,12 @@ const AdminMediaLibrary = () => {
                   <h3 className="text-sm font-medium text-gray-900 truncate" title={item.title}>
                     {item.title}
                   </h3>
+                  <p
+                    className={`text-xs mt-1 truncate ${(item.usedIn?.length || 0) === 0 ? "text-amber-600" : "text-gray-600"}`}
+                    title={(item.usedIn || []).map((u) => `${getTypeLabel(u.type)}: ${u.title}${u.where ? ` (${u.where})` : ""}`).join("\n")}
+                  >
+                    {usageLabel(item)}
+                  </p>
                   <p className="text-xs text-gray-500 mt-1">
                     {new Date(item.date).toLocaleDateString('tr-TR')}
                     {item.size ? ` · ${formatFileSize(item.size)}` : ''}
@@ -359,6 +393,13 @@ const AdminMediaLibrary = () => {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+        {filteredMedia.length > visibleCount && (
+          <div className="flex justify-center mt-6">
+            <Button variant="outline" onClick={() => setVisibleCount((c) => c + 60)}>
+              Daha fazla göster ({filteredMedia.length - visibleCount})
+            </Button>
           </div>
         )}
       </div>
