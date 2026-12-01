@@ -1026,6 +1026,8 @@ const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15MB (rapor/PDF dosyaları görsel
 const saveBufferToUploads = async (buffer, extension) => {
   const filename = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}.${extension}`;
   await fs.promises.writeFile(path.join(UPLOADS_DIR, filename), buffer);
+  // Medya kütüphanesi küçük önizlemesi önceden hazırlansın (yanıtı beklemeden, arka planda).
+  if (/^(png|jpe?g|webp|gif|bmp)$/i.test(extension)) void ensureThumb(filename).catch(() => {});
   return `/uploads/${filename}`;
 };
 
@@ -1246,34 +1248,60 @@ app.get(
 // Üretim tek tek (sıraya alınarak) yapılır ki sunucu CPU'su dolmasın; hata olursa orijinale yönlendirilir.
 const THUMBS_DIR = path.join(UPLOADS_DIR, ".thumbs");
 let thumbQueue = Promise.resolve();
+const thumbPathFor = (name) => path.join(THUMBS_DIR, `${name}.jpg`);
+// Küçük önizleme yoksa üretir (sıraya alınarak, aynı anda tek iş). Başarıda true döner.
+const ensureThumb = (name) => {
+  const thumb = thumbPathFor(name);
+  const original = path.join(UPLOADS_DIR, name);
+  if (fs.existsSync(thumb)) return Promise.resolve(true);
+  if (!thumbResize || !fs.existsSync(original)) return Promise.resolve(false);
+  const job = thumbQueue.then(async () => {
+    if (fs.existsSync(thumb)) return true;
+    const buf = await thumbResize(await fs.promises.readFile(original));
+    await fs.promises.mkdir(THUMBS_DIR, { recursive: true });
+    await fs.promises.writeFile(thumb, buf);
+    return true;
+  });
+  thumbQueue = job.catch(() => {});
+  return job;
+};
+// Sunucu açılınca eksik küçük önizlemeleri arka planda, işlemciyi yormadan (aralıklı) tamamlar.
+const backfillThumbs = async () => {
+  if (!thumbResize) return;
+  try {
+    const names = (await fs.promises.readdir(UPLOADS_DIR)).filter((n) => MEDIA_IMAGE_EXTENSIONS.has(path.extname(n).toLowerCase()));
+    let made = 0;
+    for (const name of names) {
+      if (fs.existsSync(thumbPathFor(name))) continue;
+      try {
+        if (await ensureThumb(name)) made += 1;
+      } catch {
+        /* bozuk görsel: atla */
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (made) console.log(`[media-thumb] ${made} küçük önizleme hazırlandı.`);
+  } catch (error) {
+    console.warn("[media-thumb] önceden hazırlama atlandı:", error.message);
+  }
+};
+setTimeout(() => void backfillThumbs(), 20000);
 app.get(
   "/api/media-thumb/:name",
   requireAdmin,
   asyncHandler(async (req, res) => {
     const name = String(req.params.name || "");
     if (!/^[\w.-]+$/.test(name) || !MEDIA_IMAGE_EXTENSIONS.has(path.extname(name).toLowerCase())) return res.status(400).end();
-    const original = path.join(UPLOADS_DIR, name);
-    const thumb = path.join(THUMBS_DIR, `${name}.jpg`);
-    const send = () => {
-      res.setHeader("Cache-Control", "private, max-age=2592000, immutable");
-      res.type("image/jpeg");
-      return res.sendFile(thumb);
-    };
-    if (fs.existsSync(thumb)) return send();
-    if (!thumbResize || !fs.existsSync(original)) return res.redirect(302, `/uploads/${name}`);
-    const job = thumbQueue.then(async () => {
-      if (fs.existsSync(thumb)) return;
-      const buf = await thumbResize(await fs.promises.readFile(original));
-      await fs.promises.mkdir(THUMBS_DIR, { recursive: true });
-      await fs.promises.writeFile(thumb, buf);
-    });
-    thumbQueue = job.catch(() => {});
+    let ok = false;
     try {
-      await job;
+      ok = await ensureThumb(name);
     } catch {
-      return res.redirect(302, `/uploads/${name}`);
+      ok = false;
     }
-    return send();
+    if (!ok) return res.redirect(302, `/uploads/${name}`);
+    res.setHeader("Cache-Control", "private, max-age=2592000, immutable");
+    res.type("image/jpeg");
+    return res.sendFile(thumbPathFor(name));
   }),
 );
 

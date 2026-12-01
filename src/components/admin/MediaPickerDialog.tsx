@@ -98,7 +98,7 @@ const MediaPickerDialog = ({ open, onClose, onSelect }: MediaPickerDialogProps) 
                     onSelect(item.url);
                     onClose();
                   }}
-                  className="group text-left rounded-lg overflow-hidden border bg-card hover:ring-2 hover:ring-primary transition"
+                  className="group text-left rounded-lg overflow-hidden border bg-card hover:ring-2 hover:ring-primary transition [content-visibility:auto] [contain-intrinsic-size:auto_180px]"
                 >
                   <div className="aspect-square bg-muted overflow-hidden">
                     <img
@@ -107,6 +107,7 @@ const MediaPickerDialog = ({ open, onClose, onSelect }: MediaPickerDialogProps) 
                       loading="lazy"
                       decoding="async"
                       className="w-full h-full object-cover"
+                      fetchPriority="low"
                     />
                   </div>
                   <p className="text-xs p-2 truncate" title={item.title}>
